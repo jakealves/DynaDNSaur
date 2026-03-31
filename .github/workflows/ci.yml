@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
 
+# Restrict the default token to the minimum required for CI.
+# actions/checkout needs contents:read; upload-artifact needs no extra scope.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Test
