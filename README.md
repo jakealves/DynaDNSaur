@@ -1,42 +1,69 @@
 # DynaDNSaur
 A fierce, flexible, and fun dynamic DNS updater.
 
-## Current Status
+## Overview
 
-**Initial happy-path implementation.**
+DynaDNSaur detects your machine's current public IP address and sends a configurable HTTP request to update a DNS record whenever the IP changes. It is provider-agnostic — any DNS provider reachable via HTTP can be supported through a YAML config file.
 
-This is the first working end-to-end version of DynaDNSaur. It:
+Current capabilities:
 
-- Fetches the machine's current public IP from a configurable URL (`https://api.ipify.org` by default).
-- Renders that IP into a configurable body template (`{"ip":"{{ip}}"}`).
-- Sends an HTTP `PUT` request to a configurable endpoint.
-- Logs the flow to stdout.
+- Fetches the public IP from a configurable URL.
+- Renders the IP into a configurable body template (`{{ip}}`).
+- Sends an HTTP request with configurable method, URL, headers, query params, and body.
+- Expands `${ENV_VAR}` references in the config so secrets stay out of files.
+- Validates configuration at startup with clear error messages.
 
-Configuration is currently hardcoded in `cmd/main.go`. Future steps will add:
+Planned next steps:
 
-- File-based config loading (YAML)
 - Last-known-IP persistence (skip update when IP has not changed)
-- Provider profiles
 - File logging with rotation
-- Environment variable substitution for secrets
 - Retry / backoff
 - Docker and systemd support
 
-## Usage
+## Configuration
+
+Configuration is loaded from a YAML file. Pass the path with `-config` (defaults to `config.yaml`):
 
 ```bash
-go run ./cmd
+go run ./cmd -config /etc/dynadnsaur/config.yaml
 ```
 
-Example output:
+### Config fields
 
+| Field | Required | Default | Description |
+|---|---|---|---|
+| `ip_source_url` | yes | — | URL that returns the current public IP as plain text |
+| `update_method` | yes | — | HTTP method for the DNS update (`PUT`, `POST`, etc.) |
+| `update_url` | yes | — | Full URL of the DNS update endpoint |
+| `headers` | no | — | Map of HTTP headers; values support `${ENV_VAR}` |
+| `query_params` | no | — | Map of URL query parameters |
+| `body_template` | no | — | Request body; `{{ip}}` is replaced with the current IP |
+| `success_code` | no | `200` | Expected HTTP status code for a successful update |
+| `check_interval` | no | `5m` | How often to check for an IP change (Go duration) |
+| `timeout` | no | `15s` | HTTP request timeout (Go duration) |
+| `log_file` | no | stdout | Path to log file |
+
+Secrets should be stored in environment variables and referenced as `${VAR_NAME}` in the config.
+
+## Provider Examples
+
+### Spaceship
+
+Spaceship exposes a REST API for DNS management. See [`examples/spaceship.yaml`](examples/spaceship.yaml) for a ready-to-use config.
+
+```yaml
+update_method: "PUT"
+update_url: "https://spaceship.dev/api/v1/dns/records/example.com"
+headers:
+  X-API-Key: "${SPACESHIP_API_KEY}"
+  X-API-Secret: "${SPACESHIP_API_SECRET}"
+body_template: '{"force":true,"items":[{"type":"A","address":"{{ip}}","name":"@","ttl":3600}]}'
+success_code: 204
 ```
-2026/03/30 22:36:24 DynaDNSaur starting
-2026/03/30 22:36:24 IP source: https://api.ipify.org
-2026/03/30 22:36:24 Update endpoint: PUT https://httpbin.org/put
-2026/03/30 22:36:24 Detected public IP: 1.2.3.4
-2026/03/30 22:36:24 DNS update succeeded
-```
+
+Set `SPACESHIP_API_KEY` and `SPACESHIP_API_SECRET` in your environment before running. Replace `example.com` with your domain and `"@"` with a subdomain label if needed.
+
+API reference: https://docs.spaceship.dev/#tag/DNS-records
 
 ## Development
 
@@ -57,7 +84,9 @@ go build -o bin/dynadnsaur ./cmd
 ## Package Layout
 
 ```
-cmd/            — application entrypoint
-internal/ip/    — public IP detection
+cmd/              — application entrypoint
+examples/         — ready-to-use provider config examples
+internal/config/  — config loading, validation, env var expansion
+internal/ip/      — public IP detection
 internal/updater/ — request building and HTTP execution
 ```

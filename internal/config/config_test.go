@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -197,6 +198,94 @@ update_url: "https://example.com"
 			}
 			if got != tt.want {
 				t.Errorf("CheckIntervalDuration() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	tests := []struct {
+		name         string
+		yaml         string
+		env          map[string]string
+		wantWarnings []string // substrings that must appear in some warning
+		wantCount    int
+	}{
+		{
+			name: "no warnings when all headers are set",
+			yaml: `
+ip_source_url: "https://api.ipify.org"
+update_method: "PUT"
+update_url: "https://example.com"
+headers:
+  X-Api-Key: "${TEST_KEY}"
+  X-Api-Secret: "${TEST_SECRET}"
+`,
+			env:       map[string]string{"TEST_KEY": "abc", "TEST_SECRET": "xyz"},
+			wantCount: 0,
+		},
+		{
+			name: "warns when header value is empty due to unset env var",
+			yaml: `
+ip_source_url: "https://api.ipify.org"
+update_method: "PUT"
+update_url: "https://example.com"
+headers:
+  X-Api-Key: "${TEST_UNSET_KEY}"
+`,
+			env:          map[string]string{},
+			wantWarnings: []string{"X-Api-Key"},
+			wantCount:    1,
+		},
+		{
+			name: "warns when query param value is empty due to unset env var",
+			yaml: `
+ip_source_url: "https://api.ipify.org"
+update_method: "PUT"
+update_url: "https://example.com"
+query_params:
+  token: "${TEST_UNSET_TOKEN}"
+`,
+			env:          map[string]string{},
+			wantWarnings: []string{"token"},
+			wantCount:    1,
+		},
+		{
+			name: "no warnings when no headers or query params are configured",
+			yaml: `
+ip_source_url: "https://api.ipify.org"
+update_method: "PUT"
+update_url: "https://example.com"
+`,
+			wantCount: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Isolate env so unrelated variables don't interfere.
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := config.Load(writeConfig(t, tt.yaml))
+			if err != nil {
+				t.Fatalf("unexpected load error: %v", err)
+			}
+			got := cfg.Warnings()
+			if len(got) != tt.wantCount {
+				t.Errorf("Warnings() returned %d warning(s), want %d: %v", len(got), tt.wantCount, got)
+			}
+			for _, sub := range tt.wantWarnings {
+				found := false
+				for _, w := range got {
+					if strings.Contains(w, sub) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("expected a warning containing %q, got: %v", sub, got)
+				}
 			}
 		})
 	}

@@ -1,0 +1,43 @@
+# DynaDNSaur — Spaceship DNS provider example config
+#
+# Spaceship API docs: https://docs.spaceship.dev/#tag/DNS-records
+#
+# Required environment variables:
+#   SPACESHIP_API_KEY    — your Spaceship API key
+#   SPACESHIP_API_SECRET — your Spaceship API secret
+#
+# Set the domain below to your actual domain (ASCII/A-label format).
+
+# Where to look up the current public IP.
+ip_source_url: "https://api.ipify.org"
+
+# How often to check for an IP change (Go duration string).
+check_interval: "5m"
+
+# Path to the log file. Remove or leave empty to log to stdout.
+log_file: "/var/log/dynadnsaur.log"
+
+# Spaceship DNS update endpoint.
+# Replace "example.com" with your domain. The domain goes at the end of the
+# path, not as a query parameter.
+update_method: "PUT"
+update_url: "https://spaceship.dev/api/v1/dns/records/example.com"
+
+# Spaceship authenticates via two headers — note the all-caps "API" in both
+# names. Values are expanded from environment variables at startup.
+headers:
+  X-API-Key: "${SPACESHIP_API_KEY}"
+  X-API-Secret: "${SPACESHIP_API_SECRET}"
+
+# The PUT endpoint expects a JSON body with a "force" flag and an items array.
+# "force: true" overwrites any existing record with the same type and name.
+# "name": "@" targets the root domain; use a subdomain label (e.g. "home") for subdomains.
+# "address" carries the IPv4 address for A records.
+# "ttl": 3600 is a sensible default — lower values (e.g. 300) update faster but increase DNS queries.
+body_template: '{"force":true,"items":[{"type":"A","address":"{{ip}}","name":"@","ttl":3600}]}'
+
+# Spaceship returns 204 No Content on a successful record save.
+success_code: 204
+
+# HTTP request timeout.
+timeout: "15s"

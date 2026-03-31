@@ -38,7 +38,12 @@ func Update(cfg Config, currentIP string) error {
 
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range cfg.Headers {
-		req.Header.Set(k, v)
+		// Write directly into the header map instead of using Set so that the
+		// configured key casing is preserved exactly. Set calls
+		// textproto.CanonicalMIMEHeaderKey which would silently rewrite e.g.
+		// "X-API-Key" to "X-Api-Key", breaking providers that do case-sensitive
+		// header matching.
+		req.Header[k] = []string{v}
 	}
 
 	client := &http.Client{Timeout: 15 * time.Second}
@@ -48,11 +53,15 @@ func Update(cfg Config, currentIP string) error {
 	}
 	defer resp.Body.Close()
 
-	// Drain body so the connection can be reused.
+	// Read up to 512 bytes so error messages are useful without allocating
+	// unbounded memory for large or unexpected response bodies.
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	// Drain any remaining bytes so the connection can be reused.
 	_, _ = io.Copy(io.Discard, resp.Body)
 
 	if resp.StatusCode != cfg.SuccessCode {
-		return fmt.Errorf("unexpected status code %d (expected %d)", resp.StatusCode, cfg.SuccessCode)
+		return fmt.Errorf("unexpected status code %d (expected %d): %s",
+			resp.StatusCode, cfg.SuccessCode, strings.TrimSpace(string(respBody)))
 	}
 
 	return nil

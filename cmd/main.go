@@ -25,6 +25,18 @@ func main() {
 	logger.Printf("IP source: %s", cfg.IPSourceURL)
 	logger.Printf("Update endpoint: %s %s", cfg.UpdateMethod, cfg.UpdateURL)
 
+	if len(cfg.Headers) > 0 {
+		names := make([]string, 0, len(cfg.Headers))
+		for k := range cfg.Headers {
+			names = append(names, k)
+		}
+		logger.Printf("Request headers configured: %v", names)
+	}
+
+	for _, w := range cfg.Warnings() {
+		logger.Printf("WARNING: %s", w)
+	}
+
 	currentIP, err := ip.Fetch(cfg.IPSourceURL)
 	if err != nil {
 		logger.Fatalf("ERROR: failed to fetch public IP: %v", err)

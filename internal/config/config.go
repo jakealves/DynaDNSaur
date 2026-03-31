@@ -88,6 +88,25 @@ func (c *Config) TimeoutDuration() (time.Duration, error) {
 	return d, nil
 }
 
+// Warnings returns a list of non-fatal configuration issues that are likely
+// to cause runtime problems — most commonly, header or query param values that
+// expanded to an empty string because the referenced environment variable is
+// not set.
+func (c *Config) Warnings() []string {
+	var warnings []string
+	for k, v := range c.Headers {
+		if v == "" {
+			warnings = append(warnings, fmt.Sprintf("header %q has an empty value — is the environment variable set?", k))
+		}
+	}
+	for k, v := range c.QueryParams {
+		if v == "" {
+			warnings = append(warnings, fmt.Sprintf("query_param %q has an empty value — is the environment variable set?", k))
+		}
+	}
+	return warnings
+}
+
 func (c *Config) validate() error {
 	if c.IPSourceURL == "" {
 		return fmt.Errorf("ip_source_url is required")
