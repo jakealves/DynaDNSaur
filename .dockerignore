@@ -1,0 +1,7 @@
+.git
+bin/
+contrib/
+*.md
+CLAUDE.md
+.dockerignore
+.gitignore

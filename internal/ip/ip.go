@@ -2,6 +2,7 @@
 package ip
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,11 +11,21 @@ import (
 )
 
 // Fetch retrieves the machine's current public IP address by making a GET
-// request to sourceURL and returning the trimmed response body.
-func Fetch(sourceURL string) (string, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
+// request to sourceURL and returning the trimmed response body. The request
+// is cancelled if ctx is done. timeout controls how long the HTTP client
+// waits for a response; pass 0 to use the default of 10 seconds.
+func Fetch(ctx context.Context, sourceURL string, timeout time.Duration) (string, error) {
+	if timeout == 0 {
+		timeout = 10 * time.Second
+	}
+	client := &http.Client{Timeout: timeout}
 
-	resp, err := client.Get(sourceURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sourceURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("build ip fetch request: %w", err)
+	}
+
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("ip fetch request failed: %w", err)
 	}

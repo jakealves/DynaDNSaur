@@ -1,0 +1,39 @@
+[Unit]
+Description=DynaDNSaur dynamic DNS updater
+Documentation=https://github.com/jakealves/dynadnsaur
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+# Create a dedicated system user: useradd -r -s /sbin/nologin dynadnsaur
+User=dynadnsaur
+Group=dynadnsaur
+
+ExecStart=/usr/local/bin/dynadnsaur -config /etc/dynadnsaur/config.yaml
+# Send SIGHUP to trigger log-file reopen (used by logrotate postrotate).
+ExecReload=/bin/kill -HUP $MAINPID
+
+Restart=on-failure
+RestartSec=10
+
+# Secrets are loaded from this file as environment variables.
+# Create it with: install -m 600 -o dynadnsaur /dev/null /etc/dynadnsaur/env
+# Then add: SPACESHIP_API_KEY=... and SPACESHIP_API_SECRET=...
+EnvironmentFile=-/etc/dynadnsaur/env
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# Allow writing to the log and state directories only.
+ReadWritePaths=/var/log/dynadnsaur /var/lib/dynadnsaur
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dynadnsaur
+
+[Install]
+WantedBy=multi-user.target

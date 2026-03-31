@@ -5,30 +5,22 @@ A fierce, flexible, and fun dynamic DNS updater.
 
 DynaDNSaur detects your machine's current public IP address and sends a configurable HTTP request to update a DNS record whenever the IP changes. It is provider-agnostic — any DNS provider reachable via HTTP can be supported through a YAML config file.
 
-Current capabilities:
-
-- Fetches the public IP from a configurable URL.
-- Renders the IP into a configurable body template (`{{ip}}`).
-- Sends an HTTP request with configurable method, URL, headers, query params, and body.
-- Expands `${ENV_VAR}` references in the config so secrets stay out of files.
-- Validates configuration at startup with clear error messages.
-
-Planned next steps:
-
-- Last-known-IP persistence (skip update when IP has not changed)
-- File logging with rotation
-- Retry / backoff
-- Docker and systemd support
+- Runs as a long-lived daemon, checking on a configurable interval.
+- Persists the last known IP to disk and skips updates when unchanged.
+- Retries transient failures with exponential backoff; stops immediately on 4xx errors.
+- Expands `${ENV_VAR}` references in config so secrets stay out of files.
+- Supports log-file rotation via SIGHUP.
+- Ships as a minimal `scratch`-based Docker image.
 
 ## Configuration
 
-Configuration is loaded from a YAML file. Pass the path with `-config` (defaults to `config.yaml`):
-
 ```bash
-go run ./cmd -config /etc/dynadnsaur/config.yaml
+dynadnsaur -config /etc/dynadnsaur/config.yaml
 ```
 
-### Config fields
+Defaults to `config.yaml` in the working directory.
+
+### All config fields
 
 | Field | Required | Default | Description |
 |---|---|---|---|
@@ -41,15 +33,19 @@ go run ./cmd -config /etc/dynadnsaur/config.yaml
 | `success_code` | no | `200` | Expected HTTP status code for a successful update |
 | `check_interval` | no | `5m` | How often to check for an IP change (Go duration) |
 | `timeout` | no | `15s` | HTTP request timeout (Go duration) |
-| `log_file` | no | stdout | Path to log file |
+| `log_file` | no | stdout | Path to log file; receives SIGHUP to reopen after rotation |
+| `state_file` | no | — | Path to persist the last known IP across restarts |
+| `retry_max` | no | `3` | Maximum retry attempts on transient failures |
+| `retry_base_delay` | no | `2s` | Initial delay between retries (doubles each attempt) |
+| `retry_max_delay` | no | `60s` | Cap on retry backoff delay |
 
-Secrets should be stored in environment variables and referenced as `${VAR_NAME}` in the config.
+Secrets should be stored in environment variables and referenced as `${VAR_NAME}` in config values.
 
 ## Provider Examples
 
 ### Spaceship
 
-Spaceship exposes a REST API for DNS management. See [`examples/spaceship.yaml`](examples/spaceship.yaml) for a ready-to-use config.
+See [`examples/spaceship.yaml`](examples/spaceship.yaml) for a complete, annotated example.
 
 ```yaml
 update_method: "PUT"
@@ -61,9 +57,74 @@ body_template: '{"force":true,"items":[{"type":"A","address":"{{ip}}","name":"@"
 success_code: 204
 ```
 
-Set `SPACESHIP_API_KEY` and `SPACESHIP_API_SECRET` in your environment before running. Replace `example.com` with your domain and `"@"` with a subdomain label if needed.
+Export `SPACESHIP_API_KEY` and `SPACESHIP_API_SECRET` before running. Replace `example.com` with your domain and `"@"` with a subdomain label if needed.
 
 API reference: https://docs.spaceship.dev/#tag/DNS-records
+
+## Running
+
+### Binary
+
+```bash
+go build -o bin/dynadnsaur ./cmd
+export SPACESHIP_API_KEY=...
+export SPACESHIP_API_SECRET=...
+./bin/dynadnsaur -config examples/spaceship.yaml
+```
+
+### Docker
+
+```bash
+docker build -t dynadnsaur .
+
+docker run -d \
+  -e SPACESHIP_API_KEY=... \
+  -e SPACESHIP_API_SECRET=... \
+  -v /etc/dynadnsaur:/etc/dynadnsaur:ro \
+  -v /var/lib/dynadnsaur:/var/lib/dynadnsaur \
+  dynadnsaur
+```
+
+Mount a persistent volume for the state file directory so the last known IP
+survives container restarts. Set `state_file: /var/lib/dynadnsaur/last_ip.txt`
+in your config.
+
+### systemd
+
+Install the unit file and enable the service:
+
+```bash
+sudo cp contrib/dynadnsaur.service /etc/systemd/system/
+sudo useradd -r -s /sbin/nologin dynadnsaur
+sudo mkdir -p /etc/dynadnsaur /var/log/dynadnsaur /var/lib/dynadnsaur
+sudo chown dynadnsaur: /var/log/dynadnsaur /var/lib/dynadnsaur
+
+# Write secrets (never commit this file)
+sudo install -m 600 -o dynadnsaur /dev/null /etc/dynadnsaur/env
+echo "SPACESHIP_API_KEY=..." | sudo tee -a /etc/dynadnsaur/env
+echo "SPACESHIP_API_SECRET=..." | sudo tee -a /etc/dynadnsaur/env
+
+sudo cp examples/spaceship.yaml /etc/dynadnsaur/config.yaml
+# Edit /etc/dynadnsaur/config.yaml: set state_file and log_file paths
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now dynadnsaur
+```
+
+For log rotation, create `/etc/logrotate.d/dynadnsaur`:
+
+```
+/var/log/dynadnsaur.log {
+    daily
+    rotate 7
+    compress
+    missingok
+    notifempty
+    postrotate
+        systemctl kill -s HUP dynadnsaur.service
+    endscript
+}
+```
 
 ## Development
 
@@ -79,14 +140,20 @@ go vet ./...
 
 # Build binary
 go build -o bin/dynadnsaur ./cmd
+
+# Build Docker image
+docker build -t dynadnsaur .
 ```
 
 ## Package Layout
 
 ```
-cmd/              — application entrypoint
-examples/         — ready-to-use provider config examples
-internal/config/  — config loading, validation, env var expansion
-internal/ip/      — public IP detection
-internal/updater/ — request building and HTTP execution
+cmd/                — application entrypoint and main loop
+contrib/            — systemd unit file and other operational configs
+examples/           — ready-to-use provider config examples
+internal/config/    — config loading, validation, env var expansion
+internal/ip/        — public IP detection
+internal/logging/   — file logger setup
+internal/state/     — last-known-IP persistence
+internal/updater/   — request building and HTTP execution
 ```

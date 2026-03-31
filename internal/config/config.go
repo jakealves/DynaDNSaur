@@ -19,6 +19,9 @@ type Config struct {
 	CheckInterval string `yaml:"check_interval"`
 	// LogFile is the path to the log output file. Empty means stdout.
 	LogFile string `yaml:"log_file"`
+	// StateFile is the path used to persist the last known IP across restarts.
+	// When empty, state is only tracked in memory for the current process lifetime.
+	StateFile string `yaml:"state_file"`
 
 	// UpdateMethod is the HTTP method for the DNS update request (e.g. "PUT").
 	UpdateMethod string `yaml:"update_method"`
@@ -36,6 +39,16 @@ type Config struct {
 	SuccessCode int `yaml:"success_code"`
 	// Timeout is the HTTP request timeout (e.g. "15s"). Defaults to "15s".
 	Timeout string `yaml:"timeout"`
+
+	// RetryMax is the maximum number of retry attempts after a transient failure.
+	// Defaults to 3. Set to 0 to disable retries.
+	RetryMax int `yaml:"retry_max"`
+	// RetryBaseDelay is the initial delay between retry attempts (e.g. "2s").
+	// Each subsequent delay doubles. Defaults to "2s".
+	RetryBaseDelay string `yaml:"retry_base_delay"`
+	// RetryMaxDelay caps the exponential backoff delay (e.g. "60s").
+	// Defaults to "60s".
+	RetryMaxDelay string `yaml:"retry_max_delay"`
 }
 
 // Load reads the YAML config file at path, expands environment variables in
@@ -107,6 +120,32 @@ func (c *Config) Warnings() []string {
 	return warnings
 }
 
+// RetryBaseDelayDuration parses RetryBaseDelay as a time.Duration.
+// Returns 2 seconds when RetryBaseDelay is unset.
+func (c *Config) RetryBaseDelayDuration() (time.Duration, error) {
+	if c.RetryBaseDelay == "" {
+		return 2 * time.Second, nil
+	}
+	d, err := time.ParseDuration(c.RetryBaseDelay)
+	if err != nil {
+		return 0, fmt.Errorf("parse retry_base_delay %q: %w", c.RetryBaseDelay, err)
+	}
+	return d, nil
+}
+
+// RetryMaxDelayDuration parses RetryMaxDelay as a time.Duration.
+// Returns 60 seconds when RetryMaxDelay is unset.
+func (c *Config) RetryMaxDelayDuration() (time.Duration, error) {
+	if c.RetryMaxDelay == "" {
+		return 60 * time.Second, nil
+	}
+	d, err := time.ParseDuration(c.RetryMaxDelay)
+	if err != nil {
+		return 0, fmt.Errorf("parse retry_max_delay %q: %w", c.RetryMaxDelay, err)
+	}
+	return d, nil
+}
+
 func (c *Config) validate() error {
 	if c.IPSourceURL == "" {
 		return fmt.Errorf("ip_source_url is required")
@@ -120,14 +159,23 @@ func (c *Config) validate() error {
 	if c.SuccessCode == 0 {
 		c.SuccessCode = 200
 	}
-	if c.CheckInterval != "" {
-		if _, err := time.ParseDuration(c.CheckInterval); err != nil {
-			return fmt.Errorf("invalid check_interval %q: %w", c.CheckInterval, err)
-		}
+	if c.RetryMax == 0 {
+		c.RetryMax = 3
 	}
-	if c.Timeout != "" {
-		if _, err := time.ParseDuration(c.Timeout); err != nil {
-			return fmt.Errorf("invalid timeout %q: %w", c.Timeout, err)
+	durations := []struct {
+		name  string
+		value string
+	}{
+		{"check_interval", c.CheckInterval},
+		{"timeout", c.Timeout},
+		{"retry_base_delay", c.RetryBaseDelay},
+		{"retry_max_delay", c.RetryMaxDelay},
+	}
+	for _, d := range durations {
+		if d.value != "" {
+			if _, err := time.ParseDuration(d.value); err != nil {
+				return fmt.Errorf("invalid %s %q: %w", d.name, d.value, err)
+			}
 		}
 	}
 	return nil

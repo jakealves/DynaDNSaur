@@ -1,12 +1,15 @@
 package updater
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUpdate(t *testing.T) {
@@ -57,6 +60,13 @@ func TestUpdate(t *testing.T) {
 			successCode: http.StatusOK,
 			wantBody:    `{"primary":"5.6.7.8","secondary":"5.6.7.8"}`,
 		},
+		{
+			name:        "204 success code",
+			ip:          "1.2.3.4",
+			template:    `{}`,
+			serverCode:  http.StatusNoContent,
+			successCode: http.StatusNoContent,
+		},
 	}
 
 	for _, tt := range tests {
@@ -70,7 +80,7 @@ func TestUpdate(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			err := Update(Config{
+			err := Update(context.Background(), Config{
 				Method:       http.MethodPut,
 				URL:          srv.URL,
 				BodyTemplate: tt.template,
@@ -83,8 +93,46 @@ func TestUpdate(t *testing.T) {
 			if tt.wantErrContain != "" && !strings.Contains(err.Error(), tt.wantErrContain) {
 				t.Errorf("error %q does not contain %q", err.Error(), tt.wantErrContain)
 			}
-			if !tt.wantErr && gotBody != tt.wantBody {
+			if !tt.wantErr && tt.wantBody != "" && gotBody != tt.wantBody {
 				t.Errorf("request body = %q, want %q", gotBody, tt.wantBody)
+			}
+		})
+	}
+}
+
+func TestUpdateError_Retryable(t *testing.T) {
+	tests := []struct {
+		name          string
+		serverCode    int
+		wantRetryable bool
+	}{
+		{"401 not retryable", http.StatusUnauthorized, false},
+		{"403 not retryable", http.StatusForbidden, false},
+		{"422 not retryable", http.StatusUnprocessableEntity, false},
+		{"500 retryable", http.StatusInternalServerError, true},
+		{"502 retryable", http.StatusBadGateway, true},
+		{"503 retryable", http.StatusServiceUnavailable, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.serverCode)
+			}))
+			defer srv.Close()
+
+			err := Update(context.Background(), Config{
+				Method:      http.MethodPut,
+				URL:         srv.URL,
+				SuccessCode: http.StatusOK,
+			}, "1.2.3.4")
+
+			var ue *UpdateError
+			if !errors.As(err, &ue) {
+				t.Fatalf("expected *UpdateError, got %T: %v", err, err)
+			}
+			if ue.Retryable != tt.wantRetryable {
+				t.Errorf("Retryable = %v, want %v (status %d)", ue.Retryable, tt.wantRetryable, tt.serverCode)
 			}
 		})
 	}
@@ -100,7 +148,7 @@ func TestUpdateContentTypeHeader(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_ = Update(Config{
+	_ = Update(context.Background(), Config{
 		Method:       http.MethodPut,
 		URL:          srv.URL,
 		BodyTemplate: `{"ip":"{{ip}}"}`,
@@ -118,7 +166,7 @@ func TestUpdateCustomHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_ = Update(Config{
+	_ = Update(context.Background(), Config{
 		Method:       http.MethodPut,
 		URL:          srv.URL,
 		BodyTemplate: `{}`,
@@ -164,12 +212,13 @@ func TestUpdateHeaderCasingPreserved(t *testing.T) {
 				_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
 			}()
 
-			_ = Update(Config{
+			_ = Update(context.Background(), Config{
 				Method:       http.MethodPut,
 				URL:          "http://" + ln.Addr().String(),
 				BodyTemplate: `{}`,
 				Headers:      map[string]string{tt.configuredKey: "testvalue"},
 				SuccessCode:  http.StatusOK,
+				Timeout:      3 * time.Second,
 			}, "1.2.3.4")
 
 			raw := <-rawReqCh
@@ -177,5 +226,24 @@ func TestUpdateHeaderCasingPreserved(t *testing.T) {
 				t.Errorf("wire bytes do not contain %q\nraw request:\n%s", tt.wantOnWire, raw)
 			}
 		})
+	}
+}
+
+func TestUpdate_CancelledContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := Update(ctx, Config{
+		Method:      http.MethodPut,
+		URL:         srv.URL,
+		SuccessCode: http.StatusOK,
+	}, "1.2.3.4")
+	if err == nil {
+		t.Fatal("expected error with cancelled context, got nil")
 	}
 }

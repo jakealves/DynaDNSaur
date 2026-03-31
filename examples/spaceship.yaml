@@ -17,6 +17,11 @@ check_interval: "5m"
 # Path to the log file. Remove or leave empty to log to stdout.
 log_file: "/var/log/dynadnsaur.log"
 
+# Path to the state file. The last known IP is written here so updates are
+# skipped when the IP has not changed, even after a restart.
+# For Docker, mount a persistent volume and set this to e.g. /data/last_ip.txt
+state_file: "/var/lib/dynadnsaur/last_ip.txt"
+
 # Spaceship DNS update endpoint.
 # Replace "example.com" with your domain. The domain goes at the end of the
 # path, not as a query parameter.
