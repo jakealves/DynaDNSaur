@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -19,7 +20,13 @@ import (
 
 func main() {
 	configPath := flag.String("config", "config.yaml", "path to YAML config file")
+	printVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+
+	if *printVersion {
+		fmt.Printf("dynadnsaur %s (commit %s, built %s)\n", version, commit, date)
+		os.Exit(0)
+	}
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
