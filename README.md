@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" alt="DynaDNSaur" width="200">
+</p>
+
 # DynaDNSaur
 A fierce, flexible, and fun dynamic DNS updater.
 
@@ -125,6 +129,56 @@ For log rotation, create `/etc/logrotate.d/dynadnsaur`:
     endscript
 }
 ```
+
+## Releasing
+
+Releases are fully automated by the [release workflow](.github/workflows/release.yml). Cutting a release is just tagging a commit.
+
+### Versioning
+
+DynaDNSaur follows [Semantic Versioning](https://semver.org):
+
+| Situation | Example |
+|---|---|
+| Bug fix or patch | `v1.0.1` |
+| New backward-compatible feature | `v1.1.0` |
+| Breaking change | `v2.0.0` |
+| Pre-release / beta | `v1.1.0-beta.1` |
+
+### Steps
+
+1. Make sure all changes are merged into `main` and CI is green.
+2. Tag the commit and push:
+   ```bash
+   git tag v1.2.3
+   git push origin v1.2.3
+   ```
+3. The release pipeline automatically:
+   - Runs the full test suite.
+   - Compiles binaries for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64`.
+   - Packages each binary into a `.tar.gz` (or `.zip` on Windows) alongside the README, LICENSE, and example configs.
+   - Generates `checksums.txt` for all archives.
+   - Creates a GitHub Release with a grouped changelog.
+   - Builds and pushes a multi-arch Docker image to GHCR.
+
+The published GitHub Release and Docker image will be available at:
+- **Releases**: `https://github.com/jakealves/dynadnsaur/releases/tag/v1.2.3`
+- **Docker**: `ghcr.io/jakealves/dynadnsaur:v1.2.3`
+
+### Pre-releases
+
+Tags containing a pre-release identifier (e.g. `v1.1.0-beta.1`) are published as GitHub pre-releases automatically and will not be tagged `latest` on Docker.
+
+### Rolling back
+
+If a bad release is published, delete the tag to prevent further use and yank the GitHub Release:
+
+```bash
+git tag -d v1.2.3
+git push origin :refs/tags/v1.2.3
+```
+
+Then delete the release manually from the GitHub Releases page.
 
 ## Development
 
