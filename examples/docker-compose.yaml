@@ -1,0 +1,16 @@
+services:
+  dynadnsaur:
+    image: ghcr.io/jakealves/dynadnsaur:latest
+    container_name: dynadnsaur
+    restart: unless-stopped
+    environment:
+      - SPACESHIP_API_KEY=${SPACESHIP_API_KEY}
+      - SPACESHIP_API_SECRET=${SPACESHIP_API_SECRET}
+    volumes:
+      # DNS update config — edit to match your provider and domain.
+      - ./config.yaml:/etc/dynadnsaur/config.yaml:ro
+      # Persistent state so the last known IP survives container restarts.
+      - dynadnsaur-data:/var/lib/dynadnsaur
+
+volumes:
+  dynadnsaur-data:

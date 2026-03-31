@@ -23,3 +23,12 @@ go.work.sum
 
 # env file
 .env
+
+# Build output
+bin/
+
+# Log files
+*.log
+
+# Local config (may contain secrets via env var references)
+config.yaml
